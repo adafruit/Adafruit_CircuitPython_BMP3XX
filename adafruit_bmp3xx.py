@@ -60,6 +60,7 @@ _REGISTER_CMD = const(0x7E)
 
 _OSR_SETTINGS = (1, 2, 4, 8, 16, 32)  # pressure and temperature oversampling settings
 _IIR_SETTINGS = (0, 2, 4, 8, 16, 32, 64, 128)  # IIR filter coefficients
+_MAX_CONVERSION_WAIT_TIME = 5.0
 
 
 class BMP3XX:
@@ -138,9 +139,14 @@ class BMP3XX:
         # Perform one measurement in forced mode
         self._write_register_byte(_REGISTER_CONTROL, 0x13)
 
-        # Wait for *both* conversions to complete
+        # Wait for *both* conversions to complete. A bus fault can leave the
+        # status bits unset indefinitely, so keep polling bounded.
+        deadline = time.monotonic() + _MAX_CONVERSION_WAIT_TIME
         while self._read_byte(_REGISTER_STATUS) & 0x60 != 0x60:
-            time.sleep(self._wait_time)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError("Timed out waiting for BMP3XX conversion")
+            time.sleep(min(self._wait_time, remaining))
 
         # Get ADC values
         data = self._read_register(_REGISTER_PRESSUREDATA, 6)
